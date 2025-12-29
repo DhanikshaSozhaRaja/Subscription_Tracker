@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Subscription Tracker</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <h1>Subscription Tracker</h1>
+
+        <form id="subscriptionForm">
+            <input type="text" id="name" placeholder="Subscription Name" required>
+            <input type="number" id="amount" placeholder="Amount" required>
+            <select id="billing_cycle">
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+            </select>
+            <input type="date" id="start_date" placeholder="Starting date" required>
+            <input type="date" id="next_due_date" placeholder="Ending date" required>
+            <button type="submit">Add Subscription</button>
+        </form>
+
+        <h2>All Subscriptions</h2>
+        <ul id="subscriptionsList"></ul>
+
+        <h2>Upcoming Subscriptions (Next 7 Days)</h2>
+        <ul id="upcomingList"></ul>
+    </div>
+
+    <!-- Delete Confirmation Modal -->
+    <div id="deleteModal" class="modal" style="display:none;">
+    <div class="modal-content">
+        <p>⚠️ Are you sure you want to delete this subscription? This action cannot be undone.</p>
+        <button id="confirmBtn">Yes</button>
+        <button id="cancelBtn">No</button>
+    </div>
+    </div>
+
+
+    <script src="app.js"></script>
+</body>
+</html>

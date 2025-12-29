@@ -1,93 +1,99 @@
+# Import required libraries
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from datetime import date
-from dateutil.relativedelta import relativedelta
+from typing import List
+from datetime import date, datetime
 import firebase_admin
 from firebase_admin import credentials, firestore
+import os
+from fastapi.middleware.cors import CORSMiddleware
 
-# -------------------- FIREBASE INIT --------------------
+origins = [
+    "http://localhost",
+    "http://127.0.0.1",
+    "http://127.0.0.1:5500",  # since vs live server is being used
+]
 
-if not firebase_admin._apps:
-    cred = credentials.Certificate("firebase_key.json")
-    firebase_admin.initialize_app(cred)
+# Initialize FastAPI
+
+app = FastAPI(title="Subscription Tracker API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,  # allowing frontend origin
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Initialize Firebase
+
+cred_path = os.path.join(os.path.dirname(__file__), "firebase_key.json")
+cred = credentials.Certificate(cred_path)
+firebase_admin.initialize_app(cred)
 
 db = firestore.client()
 
-# -------------------- APP --------------------
-
-app = FastAPI(title="Subscription Tracker API")
-
-# -------------------- MODELS --------------------
-
+# Pydantic
 class Subscription(BaseModel):
+    id: str = None  # Firestore auto-generating (if not provided)
     name: str
-    category: str
     amount: float
-    billing_cycle: str   # Monthly / Yearly
+    billing_cycle: str  # monthly/yearly
     start_date: date
-    reminder_days: int
+    next_due_date: date
+    active: bool = True
 
-# -------------------- HELPERS --------------------
+# POST /subscriptions
 
-def calculate_next_renewal(start_date: date, cycle: str) -> date:
-    if cycle == "Monthly":
-        return start_date + relativedelta(months=1)
-    if cycle == "Yearly":
-        return start_date + relativedelta(years=1)
-    return start_date
-
-# -------------------- ROUTES --------------------
-
-@app.post("/subscriptions")
+@app.post("/subscriptions", response_model=Subscription)
 def add_subscription(sub: Subscription):
-    next_renewal = calculate_next_renewal(sub.start_date, sub.billing_cycle)
+    doc_ref = db.collection("subscriptions").document()
+    sub.id = doc_ref.id
+    # Converting date to ISO string
+    sub_dict = sub.dict()
+    sub_dict['start_date'] = sub.start_date.isoformat()
+    sub_dict['next_due_date'] = sub.next_due_date.isoformat()
+    doc_ref.set(sub_dict)
+    return sub
 
-    data = {
-        "name": sub.name,
-        "category": sub.category,
-        "amount": sub.amount,
-        "billing_cycle": sub.billing_cycle,
-        "start_date": sub.start_date.isoformat(),
-        "next_renewal": next_renewal.isoformat(),
-        "reminder_days": sub.reminder_days,
-        "is_active": True
-    }
+# GET /subscriptions
 
-    db.collection("subscriptions").add(data)
-    return {"message": "Subscription added"}
-
-@app.get("/subscriptions")
+@app.get("/subscriptions", response_model=List[Subscription])
 def get_subscriptions():
-    subs = db.collection("subscriptions").where("is_active", "==", True).stream()
-    result = []
+    docs = db.collection("subscriptions").stream()
+    subs = []
+    for doc in docs:
+        data = doc.to_dict()
+        # Converting date strings back to date objects
+        data['start_date'] = datetime.strptime(data['start_date'], "%Y-%m-%d").date()
+        data['next_due_date'] = datetime.strptime(data['next_due_date'], "%Y-%m-%d").date()
+        subs.append(Subscription(**data))
+    return subs
 
-    for sub in subs:
-        data = sub.to_dict()
-        data["id"] = sub.id
-        result.append(data)
+# GET /subscriptions/upcoming
 
-    return result
-
-@app.get("/subscriptions/upcoming")
-def upcoming(days: int = 30):
+@app.get("/subscriptions/upcoming", response_model=List[Subscription])
+def get_upcoming_subscriptions():
     today = date.today()
-    subs = db.collection("subscriptions").where("is_active", "==", True).stream()
-
+    docs = db.collection("subscriptions").stream()
     upcoming = []
-    for sub in subs:
-        data = sub.to_dict()
-        renewal = date.fromisoformat(data["next_renewal"])
-        if 0 <= (renewal - today).days <= days:
-            data["id"] = sub.id
-            upcoming.append(data)
-
+    for doc in docs:
+        data = doc.to_dict()
+        data['start_date'] = datetime.strptime(data['start_date'], "%Y-%m-%d").date()
+        data['next_due_date'] = datetime.strptime(data['next_due_date'], "%Y-%m-%d").date()
+        days_until_due = (data['next_due_date'] - today).days
+        if 0 <= days_until_due <= 7 and data.get('active', True):
+            upcoming.append(Subscription(**data))
     return upcoming
 
-@app.delete("/subscriptions/{sub_id}")
-def cancel(sub_id: str):
-    ref = db.collection("subscriptions").document(sub_id)
-    if not ref.get().exists:
-        raise HTTPException(status_code=404, detail="Not found")
+# DELETE /subscriptions/{sub_id}
 
-    ref.update({"is_active": False})
-    return {"message": "Cancelled"}
+@app.delete("/subscriptions/{sub_id}")
+def delete_subscription(sub_id: str):
+    doc_ref = db.collection("subscriptions").document(sub_id)
+    doc_snapshot = doc_ref.get()
+    if doc_snapshot.exists:
+        doc_ref.delete()  # actually remove the document
+        return {"message": f"Subscription {sub_id} deleted successfully"}
+    else:
+        raise HTTPException(status_code=404, detail="Subscription not found")
